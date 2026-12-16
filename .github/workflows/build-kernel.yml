@@ -250,9 +250,14 @@ jobs:
           grep -q 'CONFIG_KSU_MANUAL_HOOK=y' "$DEFCONFIG"
           grep -q 'CONFIG_SECURITY_SELINUX=y' "$DEFCONFIG"
           grep -q 'CONFIG_LOCALVERSION="-DotKernel"' "$DEFCONFIG"
-          # The eBPF stack in the tree is an Android 12 backport; this ROM is
-          # Android 11 and does not need it.
-          grep -q '^# CONFIG_BPF_SYSCALL is not set' "$DEFCONFIG"
+          # The eBPF stack has to stay enabled.  The ROM runs AOSP's
+          # bpfloader and loads /system/etc/bpf/netd.o; without the bpf()
+          # syscall the loader fails, it never sets the "bpf.progs_loaded"
+          # property, netd blocks on it and the watchdog reboots the device
+          # into a bootloop.
+          grep -q 'CONFIG_BPF_SYSCALL=y' "$DEFCONFIG"
+          grep -q 'CONFIG_CGROUP_BPF=y' "$DEFCONFIG"
+          grep -q 'CONFIG_NET_CLS_BPF=y' "$DEFCONFIG"
           echo "Kernel sources verified"
 
       - name: Build kernel and boot image
