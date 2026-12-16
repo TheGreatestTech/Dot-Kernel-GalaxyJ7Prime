@@ -168,3 +168,29 @@ adb shell 'su -c id'                                                   # uid=0
 
 Flash any earlier `DotKernel-*-boot.img` from a previous release via
 TWRP → Install Image → Boot.
+
+## Known landmines
+
+**Do not turn the eBPF stack off.**  The kernel tree carries a 5.4 eBPF
+backport that was originally made for Android 12, and it looks like dead
+weight on an Android 11 ROM — but it is not.  The ROM ships
+`/system/etc/bpf/netd.o`, AOSP's `bpfloader` loads it at `post-fs-data`,
+and the ROM's own init script says:
+
+> netd will just block until bpfloader finishes and sets the
+> `bpf.progs_loaded` property
+
+With `CONFIG_BPF_SYSCALL` off, `bpf()` returns `ENOSYS`, the loader fails
+with *"### CRITICAL FAILURE LOADING BPF PROGRAMS ###"*, the property is
+never set, **netd blocks forever**, the watchdog fires and the device
+reboots — Android starts, goes black and the phone restarts, over and
+over.  The build checks require `CONFIG_BPF_SYSCALL`, `CONFIG_BPF_JIT`,
+`CONFIG_CGROUP_BPF`, `CONFIG_NET_CLS_BPF` and `CONFIG_SOCK_CGROUP_DATA`
+so this cannot happen again silently.
+
+The ROM's `ro.kernel.ebpf.supported=false` in the vendor `build.prop` is a
+red herring — the loader still runs and still has to set the property.
+
+**`/sys/kernel/debug` must stay available.**  The ROM's ramdisk `init`
+writes to `/sys/kernel/debug/tracing/trace_marker`, so `CONFIG_DEBUG_FS`
+has to remain enabled even though the scheduler debug options are off.
