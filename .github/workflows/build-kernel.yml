@@ -66,16 +66,12 @@ jobs:
           set -Eeuo pipefail
           echo "BUILD_STAMP=$(date -u +'%Y%m%d-%H%M%S')" >> "$GITHUB_ENV"
 
-      - name: Free runner disk space
-        uses: jlumbroso/free-disk-space@v2
-        with:
-          preinstalled-runtimes: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: false
+      # NOTE: there is deliberately no "free runner disk space" step here.
+      # The Tab repo of the same setup uses one, but it deletes Docker
+      # images, the Android SDK and the other preinstalled runtimes - none of
+      # which this build needs - and it costs two and a half minutes, more
+      # than half of the whole run.  This workflow needs about 2 GB and the
+      # runner has plenty.
 
       - name: Install build dependencies
         run: |

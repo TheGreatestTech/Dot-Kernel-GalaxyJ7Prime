@@ -71,7 +71,9 @@ store is cached, never the working tree — the tree is checked out fresh on
 every run, so a cached tree can never be stale.
 
 A cold run (no caches) takes about 8 minutes; with warm caches the same
-build finishes in roughly one to two minutes.
+build finishes in roughly one to two minutes.  There is deliberately no
+"free runner disk space" step: it deletes Docker images and the Android SDK
+that this build never uses, and it costs more time than the build itself.
 
 ## Build locally
 
