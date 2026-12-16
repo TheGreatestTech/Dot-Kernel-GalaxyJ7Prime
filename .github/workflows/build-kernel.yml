@@ -3,6 +3,12 @@ name: Build DotKernel
 on:
   push:
     branches: [main]
+  # Weekly rebuild.  KernelSU is updated to the upstream tip on every run,
+  # so this picks up new BakaSU releases without any action.  04:30 UTC is
+  # 10:00 in IST - deliberately not on the hour, because GitHub delays
+  # scheduled jobs that start at :00.
+  schedule:
+    - cron: '30 4 * * 0'
   workflow_dispatch:
     inputs:
       kernel_ref:

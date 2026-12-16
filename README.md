@@ -28,6 +28,10 @@ release-body.md                      template for the release notes
 
 Push to `main` (or use **Actions → Build DotKernel → Run workflow**).
 
+The build also runs **automatically every Sunday at 04:30 UTC (10:00 IST)**.
+That weekly run is what picks up new BakaSU releases, so a fresh boot image
+with the current KernelSU is always available.
+
 The workflow:
 
 1. checks out the kernel source and its BakaSU submodule,
@@ -45,6 +49,10 @@ A specific kernel commit can be built from the workflow_dispatch menu
 The release notes and `build-info.txt` always state which BakaSU commit went
 into the kernel (`ksu_commit=`), so a release can be traced even though the
 submodule follows upstream.
+
+Every run — push, schedule or manual — publishes a release and uploads the
+build as an artifact. To change the weekly time, edit the `schedule:` entry
+in `.github/workflows/build-kernel.yml` (it is UTC).
 
 ## Build locally
 
