@@ -1,0 +1,113 @@
+# DotKernel — Samsung Galaxy J7 Prime (SM-G610F)
+
+LineageOS 18.1 kernel for the Galaxy J7 Prime / J7 Prime 2 (`on7xelte`):
+Exynos 7870, Linux **3.18.140**, ARM64.
+
+This repository holds the **build setup** only — the kernel source itself
+lives in its own repository
+([EXYNOS7870-Kernel-3.18](https://github.com/TheGreatestTech/EXYNOS7870-Kernel-3.18)),
+and every push to its `main` branch triggers a new build and release here.
+
+The output is a **flashable `boot.img`** — not a zip, not an AnyKernel3
+package.  The stock ramdisk and the DTBH table (one DTB per board revision)
+are preserved byte for byte; only the kernel payload and the DTB slots are
+replaced.
+
+## What is in this repository
+
+```
+.github/workflows/build-kernel.yml   CI: build on push, publish a release
+scripts/build-kernel.sh              the build script (also usable locally)
+scripts/make_bootimg.py              builds boot.img from the stock layout
+scripts/check_bootimg.py             validates the result against the stock image
+reference/boot.img                   stock boot.img, used as layout template
+release-body.md                      template for the release notes
+```
+
+## Build with GitHub Actions
+
+Push to `main` (or use **Actions → Build DotKernel → Run workflow**).
+
+The workflow:
+
+1. checks out the kernel source and its BakaSU submodule,
+2. downloads and verifies the AOSP GCC 4.9 toolchain,
+3. builds the kernel and assembles the boot image,
+4. attaches `boot.img`, `SHA256SUMS` and `build.log` to a GitHub release
+   tagged `DotKernel-<version>-<timestamp>`.
+
+A specific kernel commit can be built from the workflow_dispatch menu
+(`kernel_ref`).
+
+## Build locally
+
+```sh
+git clone --recurse-submodules https://github.com/TheGreatestTech/EXYNOS7870-Kernel-3.18.git source
+# or, if the submodule does not come along:
+git -C source submodule update --init --recursive
+
+bash scripts/build-kernel.sh
+```
+
+The script downloads the toolchain into `toolchains/gcc-4.9` on first use.
+Requirements: `make bc bison flex perl python3 cpio gzip xz` and a C
+compiler; `ccache` is used automatically when it is installed.
+
+Useful environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `SRC` | kernel source directory (default `source/`) |
+| `OUT` | output directory (default `out/`) |
+| `TC` | toolchain directory (default `toolchains/gcc-4.9`) |
+| `JOBS` | parallel jobs (default `nproc`) |
+| `BUILD_STAMP` | timestamp in the file name (default: now, UTC) |
+| `SOURCE_DATE_EPOCH` | reproducible-build timestamp (default: kernel HEAD date) |
+| `USE_CCACHE=0` | build without ccache |
+
+The result lands in `out/`:
+
+```
+DotKernel-3.18.140-<timestamp>-boot.img
+DotKernel-3.18.140-<timestamp>-boot.txt   (build info)
+SHA256SUMS  build-info.txt  build.log  release-body.md  kernel.config
+```
+
+## Flash
+
+1. Reboot into TWRP.
+2. **Install → Install Image →** select the `boot.img` **→ Boot**.
+3. Reboot to system.
+
+Do not use Odin or an AnyKernel3 zip with this device.  Keep a backup of the
+current boot partition before flashing.
+
+## Verify after boot
+
+```bash
+adb shell 'uname -a'
+adb shell 'cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'
+adb shell 'grep overlay /proc/filesystems'                             # nodev overlay
+adb shell 'su -c id'                                                   # uid=0
+```
+
+## What this kernel contains
+
+- **BakaSU** (KernelSU fork) with manual hooks:
+  `CONFIG_KSU=y`, `CONFIG_KSU_MANUAL_HOOK=y`
+- **Static SELinux symbol exports** — `CONFIG_KALLSYMS_ALL` is *not* set; the
+  11 symbols BakaSU's manual hooks need are exported directly and checked at
+  build time
+- **No eBPF stack** — the kernel tree carries a 5.4 eBPF backport that was
+  made for Android 12; this ROM is Android 11, so the `bpf()` syscall, the
+  verifier and the JIT are not built
+- **Hot-path debug overhead off** — `CONFIG_SCHED_DEBUG`,
+  `CONFIG_SCHEDSTATS`, `CONFIG_DEBUG_UID_CPUTIME` and `CONFIG_SLUB_DEBUG`
+  are not set
+- **Reproducible builds** — the same source revision always produces the same
+  binary, so a release can be verified by its hash
+
+## Rollback
+
+Flash any earlier `DotKernel-*-boot.img` from a previous release via
+TWRP → Install Image → Boot.

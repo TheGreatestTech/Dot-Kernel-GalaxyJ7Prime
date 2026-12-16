@@ -1,0 +1,17 @@
+# The kernel source is cloned by the workflow (or manually) into source/.
+/source/
+
+# Build products
+/out/
+
+# Toolchain archive/extraction, fetched on demand
+/toolchains/
+*.tar.gz
+
+# ccache compiler wrappers
+/.ccache/
+
+# Local logs and scratch files
+/build-console.log
+__pycache__/
+*.pyc

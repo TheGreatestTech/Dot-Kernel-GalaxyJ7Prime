@@ -1,0 +1,272 @@
+name: Build DotKernel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: 'Kernel branch, tag or commit (default: main tip)'
+        required: false
+        default: ''
+        type: string
+      publish_release:
+        description: 'Publish a GitHub release with the boot image'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TZ: UTC
+  KBUILD_BUILD_USER: thegreatesttech1
+  KBUILD_BUILD_HOST: github-actions
+  KBUILD_BUILD_VERSION: '1'
+  # The kernel lives in its own repository.  A build always uses the branch
+  # tip unless a specific ref is requested, so a kernel push is picked up by
+  # the next run here without bumping a pin.
+  KERNEL_REPO: https://github.com/TheGreatestTech/EXYNOS7870-Kernel-3.18.git
+  KERNEL_BRANCH: main
+  # AOSP GCC 4.9 for aarch64, from the LineageOS prebuilt repository.  The
+  # archive is pinned to a commit (the lineage-18.1 branch tip has not moved
+  # since 2020) and the extracted compiler is verified against a SHA-256
+  # below, so a changed archive cannot slip in.
+  TOOLCHAIN_URL: https://codeload.github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9/tar.gz/be79a1c2ee1ff7a110b653a682c236979539acd2
+  TOOLCHAIN_GCC_SHA256: d6feb5d499457af0e4ed41d45e008e61dc69a6b644940686703f2e8386461049
+
+jobs:
+  build:
+    name: Build boot image
+    runs-on: ubuntu-latest
+    # A clean build is ~8 min on a runner; past 2h something is hung.
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout build repository
+        uses: actions/checkout@v7
+        with:
+          # A full clone of the build repo is tiny, but the exact ref matters:
+          # the release is tagged against the commit that was built.
+          fetch-depth: 1
+
+      - name: Set build stamp
+        run: |
+          set -Eeuo pipefail
+          echo "BUILD_STAMP=$(date -u +'%Y%m%d-%H%M%S')" >> "$GITHUB_ENV"
+
+      - name: Free runner disk space
+        uses: jlumbroso/free-disk-space@v2
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - name: Install build dependencies
+        run: |
+          set -Eeuo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          packages=(
+            bc bison build-essential ccache cpio curl flex git libssl-dev
+            python3 xz-utils
+          )
+          missing=()
+          for p in "${packages[@]}"; do
+            dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p")
+          done
+          if (( ${#missing[@]} == 0 )); then
+            echo "All build dependencies already present - apt skipped"
+            exit 0
+          fi
+          echo "Installing: ${missing[*]}"
+          sudo -E apt-get update -qq -o Acquire::Retries=3
+          sudo -E apt-get install -y --no-install-recommends \
+            -o Acquire::Retries=3 "${missing[@]}"
+
+      - name: Cache toolchain
+        id: cache-toolchain
+        uses: actions/cache@v6
+        with:
+          path: toolchains/gcc-4.9
+          key: aosp-gcc-4.9-aarch64-d6feb5d49945
+
+      - name: Download toolchain
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          set -Eeuo pipefail
+          rm -rf toolchains
+          mkdir -p toolchains/gcc-4.9
+          curl -fL --retry 3 --retry-all-errors \
+            -o /tmp/aosp-gcc-4.9-aarch64.tar.gz "$TOOLCHAIN_URL"
+          tar xzf /tmp/aosp-gcc-4.9-aarch64.tar.gz \
+            -C toolchains/gcc-4.9 --strip-components=1
+          rm -f /tmp/aosp-gcc-4.9-aarch64.tar.gz
+          # The AOSP toolchain ships a few wrapper scripts that expect to be
+          # run from a fixed path.
+          chmod +x toolchains/gcc-4.9/bin/* 2>/dev/null || true
+          find toolchains/gcc-4.9/libexec -type f -exec chmod +x {} + 2>/dev/null || true
+
+      - name: Verify toolchain
+        run: |
+          set -Eeuo pipefail
+          GCC=toolchains/gcc-4.9/bin/aarch64-linux-android-gcc
+          test -x "$GCC"
+          echo "$TOOLCHAIN_GCC_SHA256  $GCC" | sha256sum -c -
+          "$GCC" --version | head -n1
+
+      - name: Cache compiler results
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          # One cache per branch and build script; a changed script or a
+          # changed reference image starts a new one.
+          key: ccache-${{ github.ref_name }}-${{ hashFiles('scripts/build-kernel.sh', 'reference/boot.img') }}
+          restore-keys: |
+            ccache-${{ github.ref_name }}-
+
+      - name: Checkout kernel source
+        env:
+          INPUT_REF: ${{ inputs.kernel_ref }}
+        run: |
+          set -Eeuo pipefail
+          rm -rf source
+          mkdir -p source
+          git -C source init -q
+          git -C source remote add origin "$KERNEL_REPO"
+
+          REF="${INPUT_REF:-$KERNEL_BRANCH}"
+          resolved=0
+          # A branch or tag fetches directly at depth 1.  A commit SHA has to
+          # be resolved from the branch history, because GitHub does not
+          # advertise arbitrary commits; deepen until it appears.
+          if git -C source fetch -q --depth 1 origin "$REF"; then
+            git -C source checkout -q --detach FETCH_HEAD
+            resolved=1
+          else
+            for depth in 50 200 1000 5000; do
+              if git -C source fetch -q --depth "$depth" origin "$KERNEL_BRANCH" \
+                && git -C source rev-parse --verify --quiet "$REF^{commit}" >/dev/null; then
+                git -C source checkout -q --detach "$REF"
+                resolved=1
+                break
+              fi
+            done
+          fi
+          if [[ "$resolved" -ne 1 ]]; then
+            echo "::error::Could not resolve '$REF' from '$KERNEL_REPO'"
+            exit 1
+          fi
+
+          git -C source submodule update --init --recursive
+          git -C source submodule status
+          echo "Kernel: $(git -C source log -1 --format='%h %s')"
+
+      - name: Verify kernel sources
+        run: |
+          set -Eeuo pipefail
+          # The BakaSU submodule carries the KernelSU implementation.  If it
+          # is missing the build would silently produce a kernel without
+          # KernelSU, so check it explicitly.
+          test -f source/KernelSU/kernel/Makefile
+          DEFCONFIG=source/arch/arm64/configs/exynos7870-on7xelte_defconfig
+          test -f "$DEFCONFIG"
+          grep -q 'CONFIG_KSU=y' "$DEFCONFIG"
+          grep -q 'CONFIG_KSU_MANUAL_HOOK=y' "$DEFCONFIG"
+          grep -q 'CONFIG_SECURITY_SELINUX=y' "$DEFCONFIG"
+          grep -q 'CONFIG_LOCALVERSION="-DotKernel"' "$DEFCONFIG"
+          # The eBPF stack in the tree is an Android 12 backport; this ROM is
+          # Android 11 and does not need it.
+          grep -q '^# CONFIG_BPF_SYSCALL is not set' "$DEFCONFIG"
+          echo "Kernel sources verified"
+
+      - name: Build kernel and boot image
+        run: |
+          set -Eeuo pipefail
+          # Absolute paths: kbuild resolves a relative O= against the source
+          # tree, which would scatter the objects into source/out.
+          SRC="$GITHUB_WORKSPACE/source" \
+          OUT="$GITHUB_WORKSPACE/out" \
+          TC="$GITHUB_WORKSPACE/toolchains/gcc-4.9" \
+            JOBS="$(nproc)" \
+            BUILD_STAMP="$BUILD_STAMP" \
+            bash scripts/build-kernel.sh
+
+      - name: Read build metadata
+        id: meta
+        run: |
+          set -Eeuo pipefail
+          KERNEL_VERSION="$(sed -n 's/^kernel_version=//p' out/build-info.txt)"
+          KERNEL_RELEASE="$(sed -n 's/^kernel_release=//p' out/build-info.txt)"
+          BOOTIMG_NAME="$(sed -n 's/^boot_image=//p' out/build-info.txt)"
+          SHA256="$(sed -n 's/^sha256=//p' out/build-info.txt)"
+          TAG="DotKernel-${KERNEL_VERSION}-${BUILD_STAMP}"
+          printf 'kernel_version=%s\nkernel_release=%s\nbootimg_name=%s\nsha256=%s\ntag=%s\n' \
+            "$KERNEL_VERSION" "$KERNEL_RELEASE" "$BOOTIMG_NAME" "$SHA256" "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'KERNEL_VERSION=%s\nKERNEL_RELEASE=%s\nBOOTIMG_NAME=%s\nSHA256=%s\nTAG=%s\n' \
+            "$KERNEL_VERSION" "$KERNEL_RELEASE" "$BOOTIMG_NAME" "$SHA256" "$TAG" >> "$GITHUB_ENV"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dot-kernel-${{ env.BUILD_STAMP }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            out/*-boot.img
+            out/SHA256SUMS
+            out/build.log
+            out/build-info.txt
+            out/release-body.md
+            out/kernel.config
+            out/arch/arm64/boot/Image
+
+      - name: Publish release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release }}
+        env:
+          # A repository secret can override the workflow token when release
+          # creation is restricted; otherwise the default token is enough
+          # because this workflow grants contents: write.
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          gh release create "$TAG" \
+            --title "DotKernel ${KERNEL_VERSION} (${BUILD_STAMP} UTC)" \
+            --notes-file out/release-body.md \
+            --target "$GITHUB_SHA" \
+            out/*-boot.img out/SHA256SUMS out/build.log
+          URL="$(gh release view "$TAG" --json url --jq .url)"
+          echo "release=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release"
+            echo
+            echo "$URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### DotKernel build"
+            echo
+            if [[ -f out/build-info.txt ]]; then
+              echo '| | |'
+              echo '|---|---|'
+              echo "| Kernel | \`$(sed -n 's/^kernel_version=//p' out/build-info.txt)\` |"
+              echo "| Boot image | \`$(sed -n 's/^boot_image=//p' out/build-info.txt)\` |"
+              echo "| SHA-256 | \`$(sed -n 's/^sha256=//p' out/build-info.txt)\` |"
+              echo "| Source commit | \`$(sed -n 's/^kernel_commit=//p' out/build-info.txt)\` |"
+              echo "| Build time | $(sed -n 's/^build_seconds=//p' out/build-info.txt)s |"
+            else
+              echo "Build did not produce metadata; see the log above."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
