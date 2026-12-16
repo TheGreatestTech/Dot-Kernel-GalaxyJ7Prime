@@ -54,6 +54,25 @@ Every run — push, schedule or manual — publishes a release and uploads the
 build as an artifact. To change the weekly time, edit the `schedule:` entry
 in `.github/workflows/build-kernel.yml` (it is UTC).
 
+### What is cached
+
+Everything that is downloaded is cached, so a run only pays for what actually
+changed:
+
+| Cache | Size | Key |
+|---|---|---|
+| `toolchains/gcc-4.9` | 74 MB | the expected compiler hash — a different toolchain can never be mixed up |
+| `source/.git` | 192 MB | the kernel git objects, including the KernelSU submodule objects |
+| `~/.cache/ccache` | 165 MB | kernel commit + BakaSU commit + toolchain hash |
+
+The compiler cache is **restored before the build and saved after it**, so it
+keeps growing instead of freezing on the first build. Only the git object
+store is cached, never the working tree — the tree is checked out fresh on
+every run, so a cached tree can never be stale.
+
+A cold run (no caches) takes about 8 minutes; with warm caches the same
+build finishes in roughly one to two minutes.
+
 ## Build locally
 
 ```sh

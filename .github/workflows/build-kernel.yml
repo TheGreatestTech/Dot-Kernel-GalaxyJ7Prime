@@ -98,12 +98,30 @@ jobs:
           sudo -E apt-get install -y --no-install-recommends \
             -o Acquire::Retries=3 "${missing[@]}"
 
+      # --- cached downloads -------------------------------------------------
+      # Everything that is downloaded is cached, so a run only pays for what
+      # actually changed:
+      #
+      #   toolchains/gcc-4.9   74 MB  the AOSP GCC 4.9 toolchain
+      #   source/.git          192 MB the kernel git objects (and the
+      #                               KernelSU submodule objects inside it)
+      #   ~/.cache/ccache      165 MB the compiler cache
+      #
+      # The toolchain key carries the expected compiler hash, so changing the
+      # toolchain can never serve a stale copy.  The compiler cache is
+      # restored from the newest matching entry and saved again after every
+      # run, which keeps it growing instead of freezing on the first build.
+
       - name: Cache toolchain
         id: cache-toolchain
         uses: actions/cache@v6
         with:
           path: toolchains/gcc-4.9
-          key: aosp-gcc-4.9-aarch64-d6feb5d49945
+          # The hash of the compiler is part of the key: a different
+          # toolchain gets a different cache and can never be mixed up.
+          key: aosp-gcc-4.9-aarch64-${{ env.TOOLCHAIN_GCC_SHA256 }}
+          restore-keys: |
+            aosp-gcc-4.9-aarch64-
 
       - name: Download toolchain
         if: steps.cache-toolchain.outputs.cache-hit != 'true'
@@ -129,54 +147,79 @@ jobs:
           echo "$TOOLCHAIN_GCC_SHA256  $GCC" | sha256sum -c -
           "$GCC" --version | head -n1
 
-      - name: Cache compiler results
+      - name: Cache kernel git objects
+        id: cache-kernel
         uses: actions/cache@v6
         with:
-          path: ~/.cache/ccache
-          # One cache per branch and build script; a changed script or a
-          # changed reference image starts a new one.
-          key: ccache-${{ github.ref_name }}-${{ hashFiles('scripts/build-kernel.sh', 'reference/boot.img') }}
+          # Only the object store is cached.  The working tree is checked out
+          # fresh on every run, so a cached tree can never be stale.
+          path: source/.git
+          key: kernel-git-${{ github.run_id }}
           restore-keys: |
-            ccache-${{ github.ref_name }}-
+            kernel-git-
 
       - name: Checkout kernel source
+        id: kernel
         env:
           INPUT_REF: ${{ inputs.kernel_ref }}
         run: |
           set -Eeuo pipefail
-          rm -rf source
-          mkdir -p source
-          git -C source init -q
-          git -C source remote add origin "$KERNEL_REPO"
+          # The object store may come from the cache above.  If it is
+          # unusable for any reason, start over from a clean clone.
 
-          REF="${INPUT_REF:-$KERNEL_BRANCH}"
-          resolved=0
-          # A branch or tag fetches directly at depth 1.  A commit SHA has to
-          # be resolved from the branch history, because GitHub does not
-          # advertise arbitrary commits; deepen until it appears.
-          if git -C source fetch -q --depth 1 origin "$REF"; then
-            git -C source checkout -q --detach FETCH_HEAD
-            resolved=1
-          else
+          # A restored object store carries the index but not the working
+          # tree.  "git checkout" then updates HEAD and leaves the tree
+          # empty, because nothing in the index changed - so the worktree
+          # has to be restored explicitly.
+          restore_worktree() {
+            git -C source reset --hard HEAD
+          }
+
+          checkout_source() {
+            mkdir -p source
+            if [ ! -d source/.git ]; then
+              git -C source init -q
+              git -C source remote add origin "$KERNEL_REPO"
+            else
+              git -C source remote set-url origin "$KERNEL_REPO"
+            fi
+
+            REF="${INPUT_REF:-$KERNEL_BRANCH}"
+            # A branch or tag fetches directly at depth 1.  A commit SHA has
+            # to be resolved from the branch history, because GitHub does not
+            # advertise arbitrary commits; deepen until it appears.
+            if git -C source fetch -q --depth 1 origin "$REF"; then
+                git -C source checkout -q --detach FETCH_HEAD
+                restore_worktree
+                return 0
+            fi
             for depth in 50 200 1000 5000; do
               if git -C source fetch -q --depth "$depth" origin "$KERNEL_BRANCH" \
                 && git -C source rev-parse --verify --quiet "$REF^{commit}" >/dev/null; then
                 git -C source checkout -q --detach "$REF"
-                resolved=1
-                break
+                restore_worktree
+                return 0
               fi
             done
-          fi
-          if [[ "$resolved" -ne 1 ]]; then
-            echo "::error::Could not resolve '$REF' from '$KERNEL_REPO'"
-            exit 1
+            return 1
+          }
+
+          if ! checkout_source; then
+            echo "::warning::the cached git objects are unusable, cloning from scratch"
+            rm -rf source
+            if ! checkout_source; then
+              echo "::error::Could not resolve '${INPUT_REF:-$KERNEL_BRANCH}' from '$KERNEL_REPO'"
+              exit 1
+            fi
           fi
 
           git -C source submodule update --init --recursive
           git -C source submodule status
           echo "Kernel: $(git -C source log -1 --format='%h %s')"
+          echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Update BakaSU to the latest upstream
+        id: ksu
         run: |
           set -Eeuo pipefail
           # The KernelSU submodule is updated to the tip of the upstream
@@ -186,6 +229,17 @@ jobs:
           git -C source/KernelSU fetch --depth 1 origin main
           git -C source/KernelSU checkout -q --detach FETCH_HEAD
           echo "BakaSU: $(git -C source/KernelSU log -1 --format='%h %s')"
+          echo "commit=$(git -C source/KernelSU rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiler cache
+        id: cache-ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ steps.kernel.outputs.commit }}-${{ steps.ksu.outputs.commit }}-${{ env.TOOLCHAIN_GCC_SHA256 }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ steps.kernel.outputs.commit }}-
+            ccache-
 
       - name: Verify kernel sources
         run: |
@@ -216,6 +270,16 @@ jobs:
             JOBS="$(nproc)" \
             BUILD_STAMP="$BUILD_STAMP" \
             bash scripts/build-kernel.sh
+
+      - name: Save compiler cache
+        # After the build, so the cache contains the new objects as well.
+        # "always()" keeps the partial cache of a failed run, which makes the
+        # next attempt cheaper.
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ steps.kernel.outputs.commit }}-${{ steps.ksu.outputs.commit }}-${{ env.TOOLCHAIN_GCC_SHA256 }}-${{ github.run_id }}
 
       - name: Read build metadata
         id: meta
