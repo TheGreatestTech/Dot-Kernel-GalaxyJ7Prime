@@ -153,9 +153,11 @@ adb shell 'su -c id'                                                   # uid=0
 - **Static SELinux symbol exports** — `CONFIG_KALLSYMS_ALL` is *not* set; the
   11 symbols BakaSU's manual hooks need are exported directly and checked at
   build time
-- **No eBPF stack** — the kernel tree carries a 5.4 eBPF backport that was
-  made for Android 12; this ROM is Android 11, so the `bpf()` syscall, the
-  verifier and the JIT are not built
+- **The eBPF stack stays enabled** — the ROM runs AOSP's `bpfloader` and
+  loads `netd.o`, and `netd` blocks until `bpf.progs_loaded` is set.
+  Without `CONFIG_BPF_SYSCALL` the loader fails, the property is never set,
+  netd blocks and the watchdog reboots the device into a bootloop
+
 - **Hot-path debug overhead off** — `CONFIG_SCHED_DEBUG`,
   `CONFIG_SCHEDSTATS`, `CONFIG_DEBUG_UID_CPUTIME` and `CONFIG_SLUB_DEBUG`
   are not set

@@ -410,11 +410,17 @@ configure_kernel() {
     forbid_config CONFIG_DEBUG_UID_CPUTIME=y
     forbid_config CONFIG_SLUB_DEBUG=y
 
-    # The 5.4 eBPF stack in the kernel tree was backported for Android 12;
-    # this ROM is Android 11 and does not use it.
-    forbid_config CONFIG_BPF_SYSCALL=y
-    forbid_config CONFIG_BPF_JIT=y
-    forbid_config CONFIG_CGROUP_BPF=y
+    # The ROM runs AOSP's bpfloader at post-fs-data and loads netd.o,
+    # which contains cgroup and sched_cls BPF programs.  netd then blocks
+    # until bpfloader sets the "bpf.progs_loaded" property.  Without the
+    # eBPF stack in the kernel the loader fails, the property is never set,
+    # netd blocks and the watchdog reboots the device - so the stack has to
+    # stay enabled, even though the ROM does not use BPF for anything else.
+    require_config CONFIG_BPF_SYSCALL=y
+    require_config CONFIG_BPF_JIT=y
+    require_config CONFIG_CGROUP_BPF=y
+    require_config CONFIG_NET_CLS_BPF=y
+    require_config CONFIG_SOCK_CGROUP_DATA=y
 
     ok ".config generated and checked"
 }
