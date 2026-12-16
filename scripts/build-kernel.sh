@@ -647,8 +647,13 @@ write_metadata() {
     local toolchain_version kernel_commit
     toolchain_version="$("$TC/bin/${CROSS_PREFIX}gcc" --version | head -n1)"
     kernel_commit="$(git -C "$SRC" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+    # The KernelSU submodule is updated to the upstream tip before the build,
+    # so the kernel tree is always "dirty" in that one place.  That is not a
+    # modification of the kernel sources - the submodule commit is reported
+    # separately as ksu_commit - so it must not mark the kernel commit as
+    # dirty.
     if [[ "$kernel_commit" != unknown ]] \
-        && [[ -n "$(git -C "$SRC" status --porcelain 2>/dev/null)" ]]; then
+        && [[ -n "$(git -C "$SRC" status --porcelain --ignore-submodules=all 2>/dev/null)" ]]; then
         kernel_commit="$kernel_commit-dirty"
     fi
 
