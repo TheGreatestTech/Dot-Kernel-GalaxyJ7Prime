@@ -170,6 +170,17 @@ jobs:
           git -C source submodule status
           echo "Kernel: $(git -C source log -1 --format='%h %s')"
 
+      - name: Update BakaSU to the latest upstream
+        run: |
+          set -Eeuo pipefail
+          # The KernelSU submodule is updated to the tip of the upstream
+          # branch on every run, so a new BakaSU release is picked up
+          # without touching the kernel repository.  The commit that ends
+          # up in the kernel is recorded in build-info.txt.
+          git -C source/KernelSU fetch --depth 1 origin main
+          git -C source/KernelSU checkout -q --detach FETCH_HEAD
+          echo "BakaSU: $(git -C source/KernelSU log -1 --format='%h %s')"
+
       - name: Verify kernel sources
         run: |
           set -Eeuo pipefail
@@ -208,11 +219,12 @@ jobs:
           KERNEL_RELEASE="$(sed -n 's/^kernel_release=//p' out/build-info.txt)"
           BOOTIMG_NAME="$(sed -n 's/^boot_image=//p' out/build-info.txt)"
           SHA256="$(sed -n 's/^sha256=//p' out/build-info.txt)"
+          KSU_COMMIT="$(sed -n 's/^ksu_commit=//p' out/build-info.txt)"
           TAG="DotKernel-${KERNEL_VERSION}-${BUILD_STAMP}"
-          printf 'kernel_version=%s\nkernel_release=%s\nbootimg_name=%s\nsha256=%s\ntag=%s\n' \
-            "$KERNEL_VERSION" "$KERNEL_RELEASE" "$BOOTIMG_NAME" "$SHA256" "$TAG" >> "$GITHUB_OUTPUT"
-          printf 'KERNEL_VERSION=%s\nKERNEL_RELEASE=%s\nBOOTIMG_NAME=%s\nSHA256=%s\nTAG=%s\n' \
-            "$KERNEL_VERSION" "$KERNEL_RELEASE" "$BOOTIMG_NAME" "$SHA256" "$TAG" >> "$GITHUB_ENV"
+          printf 'kernel_version=%s\nkernel_release=%s\nbootimg_name=%s\nsha256=%s\nksu_commit=%s\ntag=%s\n' \
+            "$KERNEL_VERSION" "$KERNEL_RELEASE" "$BOOTIMG_NAME" "$SHA256" "$KSU_COMMIT" "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'KERNEL_VERSION=%s\nKERNEL_RELEASE=%s\nBOOTIMG_NAME=%s\nSHA256=%s\nKSU_COMMIT=%s\nTAG=%s\n' \
+            "$KERNEL_VERSION" "$KERNEL_RELEASE" "$BOOTIMG_NAME" "$SHA256" "$KSU_COMMIT" "$TAG" >> "$GITHUB_ENV"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
@@ -265,6 +277,7 @@ jobs:
               echo "| Boot image | \`$(sed -n 's/^boot_image=//p' out/build-info.txt)\` |"
               echo "| SHA-256 | \`$(sed -n 's/^sha256=//p' out/build-info.txt)\` |"
               echo "| Source commit | \`$(sed -n 's/^kernel_commit=//p' out/build-info.txt)\` |"
+              echo "| KernelSU | \`$(sed -n 's/^ksu_commit=//p' out/build-info.txt)\` |"
               echo "| Build time | $(sed -n 's/^build_seconds=//p' out/build-info.txt)s |"
             else
               echo "Build did not produce metadata; see the log above."

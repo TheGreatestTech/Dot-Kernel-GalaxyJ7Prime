@@ -9,6 +9,7 @@ built with the AOSP `aarch64-linux-android` GCC 4.9 toolchain.
 | Boot image | `@BOOTIMG_NAME@` |
 | SHA-256 | `@SHA256@` |
 | Source commit | `@KERNEL_COMMIT@` |
+| KernelSU | `@KSU_COMMIT@` |
 | Toolchain | @TOOLCHAIN_VERSION@ |
 | Built | @BUILD_DATE@ UTC |
 

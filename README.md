@@ -31,13 +31,20 @@ Push to `main` (or use **Actions → Build DotKernel → Run workflow**).
 The workflow:
 
 1. checks out the kernel source and its BakaSU submodule,
-2. downloads and verifies the AOSP GCC 4.9 toolchain,
-3. builds the kernel and assembles the boot image,
-4. attaches `boot.img`, `SHA256SUMS` and `build.log` to a GitHub release
+2. updates **BakaSU to the tip of its upstream `main` branch** — a new
+   KernelSU release is picked up automatically, without touching the kernel
+   repository,
+3. downloads and verifies the AOSP GCC 4.9 toolchain,
+4. builds the kernel and assembles the boot image,
+5. attaches `boot.img`, `SHA256SUMS` and `build.log` to a GitHub release
    tagged `DotKernel-<version>-<timestamp>`.
 
 A specific kernel commit can be built from the workflow_dispatch menu
 (`kernel_ref`).
+
+The release notes and `build-info.txt` always state which BakaSU commit went
+into the kernel (`ksu_commit=`), so a release can be traced even though the
+submodule follows upstream.
 
 ## Build locally
 
@@ -64,6 +71,25 @@ Useful environment variables:
 | `BUILD_STAMP` | timestamp in the file name (default: now, UTC) |
 | `SOURCE_DATE_EPOCH` | reproducible-build timestamp (default: kernel HEAD date) |
 | `USE_CCACHE=0` | build without ccache |
+| `UPDATE_KSU=0` | build with the KernelSU commit recorded in the kernel repo instead of the upstream tip |
+| `KSU_BRANCH` | upstream KernelSU branch to track (default `main`) |
+
+### KernelSU / BakaSU
+
+KernelSU lives in the kernel tree as a git submodule.  By default every
+build updates it to the tip of the upstream branch, so a new BakaSU release
+is picked up without any action:
+
+```
+==> KernelSU: updating to the tip of main
+  ok: KernelSU: 963810b7a144 (kernel: hook/arm32: fix KSU_PMD_TO_PHYS ...)
+```
+
+The commit that ended up in the kernel is written to `build-info.txt` as
+`ksu_commit=` and shown in the release notes.  Set `UPDATE_KSU=0` to build
+with the exact submodule commit that is recorded in the kernel repository
+instead — fully pinned, at the cost of never picking up new upstream
+commits.
 
 The result lands in `out/`:
 

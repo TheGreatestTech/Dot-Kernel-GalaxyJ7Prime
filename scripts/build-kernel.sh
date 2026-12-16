@@ -587,6 +587,49 @@ build_bootimg() {
 }
 
 # ---------------------------------------------------------------------------
+# KernelSU / BakaSU
+# ---------------------------------------------------------------------------
+# The kernel tree carries KernelSU (the BakaSU fork) as a git submodule.  By
+# default it is updated to the tip of the upstream branch on every build, so
+# a new BakaSU release is picked up without touching the kernel repository.
+#
+# Set UPDATE_KSU=0 to build with the exact submodule commit that is recorded
+# in the kernel repository instead (fully pinned, reproducible).
+#
+# Whichever way it is done, the commit that ended up in the kernel is written
+# to build-info.txt, so a release always states which BakaSU it contains.
+KSU_DIR="$SRC/KernelSU"
+KSU_BRANCH="${KSU_BRANCH:-main}"
+KSU_COMMIT=""
+
+update_ksu() {
+    if [[ ! -d "$KSU_DIR" ]]; then
+        die "the KernelSU submodule is missing at $KSU_DIR"
+    fi
+
+    if [[ "${UPDATE_KSU:-1}" == "0" ]]; then
+        info "KernelSU: keeping the commit recorded in the kernel repository"
+        git -C "$SRC" submodule update --init --recursive >/dev/null 2>&1 || true
+    else
+        info "KernelSU: updating to the tip of $KSU_BRANCH"
+        # The submodule has to exist before it can be fetched; "submodule
+        # update" checks out the recorded commit, which is then moved to the
+        # upstream tip below.
+        git -C "$SRC" submodule update --init --recursive >/dev/null 2>&1 \
+            || die "could not initialise the KernelSU submodule"
+        git -C "$KSU_DIR" fetch --depth 1 origin "$KSU_BRANCH" \
+            || die "could not fetch '$KSU_BRANCH' from the KernelSU repository"
+        git -C "$KSU_DIR" checkout -q --detach FETCH_HEAD \
+            || die "could not check out the KernelSU tip"
+    fi
+
+    KSU_COMMIT="$(git -C "$KSU_DIR" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+    [[ -f "$KSU_DIR/kernel/Makefile" ]] \
+        || die "the KernelSU sources are incomplete at $KSU_DIR"
+    ok "KernelSU: $KSU_COMMIT ($(git -C "$KSU_DIR" log -1 --format=%s 2>/dev/null || echo unknown))"
+}
+
+# ---------------------------------------------------------------------------
 # Release metadata
 # ---------------------------------------------------------------------------
 write_metadata() {
@@ -618,6 +661,7 @@ write_metadata() {
         -e "s|@BOOTIMG_NAME@|$(basename "$BOOTIMG")|g" \
         -e "s|@SHA256@|$sha256|g" \
         -e "s|@KERNEL_COMMIT@|$kernel_commit|g" \
+        -e "s|@KSU_COMMIT@|$KSU_COMMIT|g" \
         -e "s|@TOOLCHAIN_VERSION@|$toolchain_version|g" \
         -e "s|@BUILD_DATE@|$build_date|g" \
         "$RELEASE_TEMPLATE" > "$OUT/release-body.md"
@@ -632,6 +676,8 @@ write_metadata() {
         printf 'boot_image=%s\n' "$(basename "$BOOTIMG")"
         printf 'sha256=%s\n' "$sha256"
         printf 'kernel_commit=%s\n' "$kernel_commit"
+        printf 'ksu_commit=%s\n' "$KSU_COMMIT"
+        printf 'ksu_branch=%s\n' "$KSU_BRANCH"
         printf 'toolchain=%s\n' "$toolchain_version"
         printf 'build_seconds=%s\n' "$build_seconds"
         printf 'tag=%s\n' "$KERNEL_NAME-$kernel_version-$BUILD_STAMP"
@@ -671,6 +717,7 @@ repair_truncated_files
 setup_ccache
 setup_reproducible
 
+update_ksu
 configure_kernel
 build_kernel
 verify_artifacts
