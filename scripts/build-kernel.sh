@@ -422,6 +422,15 @@ configure_kernel() {
     require_config CONFIG_NET_CLS_BPF=y
     require_config CONFIG_SOCK_CGROUP_DATA=y
 
+    # USB Audio Class 2.0 gadget function.  The legacy Android composite
+    # gadget has to stay enabled: the ROM's vendor init scripts configure
+    # MTP/adb/rndis through /sys/class/android_usb/android0.  configfs.o is
+    # part of libcomposite in this tree, so the configfs gadget is built
+    # either way; USB_F_UAC2 has no prompt unless patched in Kconfig and
+    # olddefconfig would silently drop it (checked at build time).
+    require_config CONFIG_USB_G_ANDROID=y
+    require_config CONFIG_USB_F_UAC2=y
+
     ok ".config generated and checked"
 }
 

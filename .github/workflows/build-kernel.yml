@@ -258,6 +258,10 @@ jobs:
           grep -q 'CONFIG_BPF_SYSCALL=y' "$DEFCONFIG"
           grep -q 'CONFIG_CGROUP_BPF=y' "$DEFCONFIG"
           grep -q 'CONFIG_NET_CLS_BPF=y' "$DEFCONFIG"
+          # UAC2 gadget function; the legacy Android composite gadget stays
+          # enabled for the ROM's /sys/class/android_usb userspace.
+          grep -q 'CONFIG_USB_G_ANDROID=y' "$DEFCONFIG"
+          grep -q 'CONFIG_USB_F_UAC2=y' "$DEFCONFIG"
           echo "Kernel sources verified"
 
       - name: Build kernel and boot image
