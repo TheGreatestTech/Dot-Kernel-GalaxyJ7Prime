@@ -37,7 +37,8 @@ DTBH table with one DTB per board revision.
 - **USB Audio Class 2.0 gadget (UAC2)** — `CONFIG_USB_F_UAC2=y`, usable
   through the configfs gadget (`configfs.o` is part of `libcomposite` in this
   tree). The legacy Android composite gadget stays enabled because the ROM's
-  vendor init scripts configure MTP/adb/rndis via `/sys/class/android_usb`
+  vendor init scripts configure MTP/adb/rndis via `/sys/class/android_usb`;
+  the kernel lets configfs take the UDC from it and rebinds it on teardown
 - **Hot-path debug overhead off** — `CONFIG_SCHED_DEBUG`,
   `CONFIG_SCHEDSTATS`, `CONFIG_DEBUG_UID_CPUTIME` and `CONFIG_SLUB_DEBUG`
   are not set

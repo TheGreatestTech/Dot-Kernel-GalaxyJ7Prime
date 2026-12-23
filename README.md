@@ -160,8 +160,11 @@ adb shell 'su -c id'                                                   # uid=0
 
 - **USB Audio Class 2.0 gadget (UAC2)** — `CONFIG_USB_F_UAC2=y`, usable
   through the configfs gadget (`configfs.o` is part of `libcomposite` in this
-  tree). The legacy Android composite gadget stays enabled because the ROM's
-  vendor init scripts configure MTP/adb/rndis via `/sys/class/android_usb`
+  tree) by apps such as UsbAudioBridge. The legacy Android composite gadget
+  stays enabled because the ROM's vendor init scripts configure
+  MTP/adb/rndis via `/sys/class/android_usb`; the kernel lets configfs take
+  the UDC when requested and rebinds the legacy gadget when the app turns
+  UAC2 off
 - **Hot-path debug overhead off** — `CONFIG_SCHED_DEBUG`,
   `CONFIG_SCHEDSTATS`, `CONFIG_DEBUG_UID_CPUTIME` and `CONFIG_SLUB_DEBUG`
   are not set
@@ -194,6 +197,25 @@ so this cannot happen again silently.
 
 The ROM's `ro.kernel.ebpf.supported=false` in the vendor `build.prop` is a
 red herring — the loader still runs and still has to set the property.
+
+**The UDC is shared with the legacy `android_usb` gadget.**  The ROM's vendor
+`init.samsungexynos7870.usb.rc` configures USB through
+`/sys/class/android_usb/android0/*` and has no `sys.usb.config=none` handler,
+so `CONFIG_USB_G_ANDROID=y` is required and `CONFIG_USB_CONFIGFS` stays off.
+The legacy `android_usb` composite driver, however, claims UDC
+`13600000.dwc3` for its whole lifetime, which made every configfs bind fail
+with `-EBUSY`.
+
+The kernel now carries a handoff: when a configfs gadget writes a UDC name
+and the attach fails with `-EBUSY`, `configfs` calls
+`android_usb_release_udc()`.  That disconnects the legacy composite and
+unregisters its driver but keeps the legacy function devices and
+`/sys/class/android_usb/android0/f_*` attributes alive.  When the ROM next
+writes the legacy sysfs attributes (after the app disables UAC2),
+`android_usb_ensure_bound()` re-probes the driver, reuses the existing
+function devices (no second `register_filesystem`/`misc_register`) and keeps
+the userspace-programmed manufacturer/product/serial strings.  The workflow
+checks both helpers are present in the source tree.
 
 **`/sys/kernel/debug` must stay available.**  The ROM's ramdisk `init`
 writes to `/sys/kernel/debug/tracing/trace_marker`, so `CONFIG_DEBUG_FS`

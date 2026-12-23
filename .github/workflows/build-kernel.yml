@@ -262,6 +262,12 @@ jobs:
           # enabled for the ROM's /sys/class/android_usb userspace.
           grep -q 'CONFIG_USB_G_ANDROID=y' "$DEFCONFIG"
           grep -q 'CONFIG_USB_F_UAC2=y' "$DEFCONFIG"
+          # The legacy android_usb driver owns the only UDC at boot, so
+          # configfs gadgets (UAC2) need the handoff helpers to release it
+          # and to rebind legacy USB when the app disables UAC2 again.
+          grep -q 'android_usb_release_udc' source/drivers/usb/gadget/android.c
+          grep -q 'android_usb_release_udc' source/drivers/usb/gadget/configfs.c
+          grep -q 'android_usb_ensure_bound' source/drivers/usb/gadget/android.c
           echo "Kernel sources verified"
 
       - name: Build kernel and boot image

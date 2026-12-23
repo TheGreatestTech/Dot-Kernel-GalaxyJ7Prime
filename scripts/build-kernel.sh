@@ -493,6 +493,12 @@ build_kernel() {
     cpio_id_flag='-DINITRAMFS_CPIO_ID=$(shell sha256sum usr/initramfs_data.cpio.gz 2>/dev/null | cut -c1-16)'
     make_args+=("CFLAGS_initramfs_data.o=$cpio_id_flag")
 
+    # include/generated/compile.h embeds KBUILD_BUILD_TIMESTAMP.  kbuild only
+    # regenerates it when the file is missing, so an incremental build after
+    # the pinned timestamp changed (new HEAD commit) would otherwise leave
+    # the old UTS_VERSION in the image.  Drop it so version.o is rebuilt.
+    rm -f "$OUT/include/generated/compile.h"
+
     # Run make, and give it one automatic retry.  A parallel build of this
     # old toolchain can occasionally lose an object file, and make rebuilds a
     # missing object on the next run without touching the ones that
